@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Meeting Notes Summarizer</title>
+  <link rel="stylesheet" href="third.css" />
+</head>
+<body>
+  <h1>AI Meeting Notes Summarizer</h1>
+
+  <!-- 1) Upload / Paste -->
+  <section class="card">
+    <h2>1) Provide Transcript</h2>
+    <div class="row">
+      <div>
+        <label for="file">Transcript file (.txt/.md/.srt/.vtt)</label>
+        <input id="file" type="file" accept=".txt,.md,.srt,.vtt" />
+      </div>
+      <div class="or">— or —</div>
+      <div>
+        <label for="transcript">Paste transcript text</label>
+        <textarea id="transcript" placeholder="Paste transcript here..."></textarea>
+      </div>
+      <div>
+        <label for="prompt">Custom instruction / prompt</label>
+        <input id="prompt" type="text" placeholder="e.g., Summarize in bullet points for executives" />
+      </div>
+      <div class="btns">
+        <button id="genBtn">Generate Summary</button>
+        <span id="genStatus" class="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2) Edit -->
+  <section class="card">
+    <h2>2) Edit Summary</h2>
+    <textarea id="summary" placeholder="Your AI-generated summary will appear here. You can edit it freely..."></textarea>
+    <div class="muted">Tip: You can tweak this summary before sending.</div>
+  </section>
+
+  <!-- 3) Share -->
+  <section class="card">
+    <h2>3) Share via Email</h2>
+    <label for="recipients">Recipient emails (comma or space separated)</label>
+    <input id="recipients" type="text" placeholder="alice@example.com, bob@example.com" />
+
+    <label for="subject">Subject (optional)</label>
+    <input id="subject" type="text" placeholder="Meeting Summary" />
+
+    <div class="btns">
+      <button id="sendBtn">Send Email</button>
+      <span id="sendStatus" class="status"></span>
+    </div>
+    <div class="footer">
+      Backend endpoints expected:
+      <code>POST /api/summarize</code> and <code>POST /api/send-email</code>.
+    </div>
+  </section>
+
+  <script>
+    const genBtn = document.getElementById('genBtn');
+    const genStatus = document.getElementById('genStatus');
+    const fileInput = document.getElementById('file');
+    const transcriptEl = document.getElementById('transcript');
+    const promptEl = document.getElementById('prompt');
+    const summaryEl = document.getElementById('summary');
+
+    const sendBtn = document.getElementById('sendBtn');
+    const sendStatus = document.getElementById('sendStatus');
+    const recipientsEl = document.getElementById('recipients');
+    const subjectEl = document.getElementById('subject');
+
+    function setStatus(el, text, cls) {
+      el.textContent = text || '';
+      el.className = 'status ' + (cls || '');
+    }
+
+    function textToHtml(s) {
+      return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
+    }
+
+    async function readFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Failed to read file.'));
+        reader.readAsText(file);
+      });
+    }
+
+    fileInput.addEventListener('change', async () => {
+      if (!fileInput.files.length) return;
+      try {
+        const content = await readFile(fileInput.files[0]);
+        transcriptEl.value = content;
+        setStatus(genStatus, `Loaded file: ${fileInput.files[0].name}`, 'ok');
+      } catch(err) {
+        console.error(err);
+        setStatus(genStatus, err.message || 'Failed to load file.', 'err');
+      }
+    });
+
+    genBtn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      setStatus(genStatus, 'Generating…', '');
+      genBtn.disabled = true;
+
+      try {
+        let transcript = transcriptEl.value.trim();
+        if (fileInput.files.length && !transcript) {
+          transcript = await readFile(fileInput.files[0]);
+        }
+        const prompt = promptEl.value.trim();
+        if (!transcript) throw new Error('Please upload or paste transcript.');
+
+        const res = await fetch('http://localhost:5000/api/summarize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcript, prompt })
+        });
+
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || `HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        summaryEl.value = data.summary || '';
+        setStatus(genStatus, '✅ Summary generated.', 'ok');
+      } catch(err) {
+        console.error(err);
+        setStatus(genStatus, err.message || 'Failed to generate.', 'err');
+      } finally {
+        genBtn.disabled = false;
+      }
+    });
+
+    sendBtn.addEventListener('click', async () => {
+      setStatus(sendStatus, 'Sending…', '');
+      sendBtn.disabled = true;
+      try {
+        const recipients = recipientsEl.value.split(/[, ]+/).map(e => e.trim()).filter(Boolean);
+        const subject = subjectEl.value.trim() || 'Meeting Summary';
+        const body = textToHtml(summaryEl.value.trim());
+
+        if (!recipients.length) throw new Error('Enter valid recipient emails.');
+        if (!body) throw new Error('Summary is empty.');
+
+        const res = await fetch('http://localhost:5000/api/send-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recipients, subject, body })
+        });
+
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || `HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        setStatus(sendStatus, data.message || '✅ Sent successfully!', 'ok');
+      } catch(err) {
+        console.error(err);
+        setStatus(sendStatus, (err.message || 'Failed to send.').toString(), 'err');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
